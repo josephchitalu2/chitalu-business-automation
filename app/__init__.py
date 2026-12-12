@@ -238,8 +238,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         result = record_repayment(
             customer_id, amount, currency, method, reference, key, g.user["id"]
         )
-        status = 200 if result.pop("replayed", False) else 201
-        return jsonify(result), status
+        replayed = bool(result.get("replayed", False))
+        return jsonify(result), 200 if replayed else 201
 
     @app.get("/api/v1/customers/<customer_id>/statement")
     def api_customer_statement(customer_id: str):
