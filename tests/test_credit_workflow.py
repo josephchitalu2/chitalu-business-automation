@@ -73,7 +73,7 @@ class CreditWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()["customer"]["id"]
 
-    def post_credit(self, headers, customer_id, amount):
+    def post_credit(self, headers, customer_id, amount, key="credit-001"):
         return self.client.post(
             "/api/v1/credit-sales",
             json={
@@ -82,7 +82,7 @@ class CreditWorkflowTests(unittest.TestCase):
                 "currency": "ZMW",
                 "reference": "TEST-CREDIT-001",
             },
-            headers=headers,
+            headers={**headers, "Idempotency-Key": key},
         )
 
     def post_repayment(self, headers, customer_id, amount, method, key):
@@ -111,6 +111,12 @@ class CreditWorkflowTests(unittest.TestCase):
         credit = self.post_credit(headers, customer_id, 200_000)
         self.assertEqual(credit.status_code, 201, credit.get_json())
         self.assertEqual(credit.get_json()["balance_ngwee"], 200_000)
+        credit_id = credit.get_json()["entry"]["id"]
+        retry_credit = self.post_credit(headers, customer_id, 200_000)
+        self.assertEqual(retry_credit.status_code, 200)
+        self.assertTrue(retry_credit.get_json()["replayed"])
+        self.assertEqual(retry_credit.get_json()["entry"]["id"], credit_id)
+        self.assertEqual(self.count_rows("ledger_entries"), 1)
         self.assertEqual(self.count_rows("cash_movements"), 0)
 
         first = self.post_repayment(headers, customer_id, 75_000, "cash", "repayment-001")
@@ -171,7 +177,7 @@ class CreditWorkflowTests(unittest.TestCase):
         customer_id = self.create_customer(headers)
         for amount in (0, -1, True, 1.5, "2000"):
             with self.subTest(amount=amount):
-                response = self.post_credit(headers, customer_id, amount)
+                response = self.post_credit(headers, customer_id, amount, f"invalid-{amount!s}")
                 self.assertEqual(response.status_code, 400)
         self.assertEqual(self.count_rows("ledger_entries"), 0)
 
