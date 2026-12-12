@@ -14,7 +14,7 @@ system and must not be connected to live customer or payment data.
 - Create customer records with a minimal data model.
 - Record an authorised credit sale in integer ngwee.
 - Record cash, card or mobile-money repayments.
-- Derive customer balances from immutable ledger entries.
+- Derive customer balances from ledger entries.
 - Require an idempotency key for every financial write.
 - Return the original result for a retry; reject reuse of a key for a different
   request or operator.
