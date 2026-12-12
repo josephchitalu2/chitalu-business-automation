@@ -29,7 +29,7 @@ not a certified product, legal compliance assessment or attestation.
    https://eur-lex.europa.eu/eli/dir/2022/2555/en
 3. ENISA, Technical Implementation Guidance on Cybersecurity Risk Management
    Measures, version 1.0, June 2025:
-   https://www.enisa.europa.eu/publications/nis2-technical-implementation-guidance
+   https://www.enisa.europa.eu/sites/default/files/2025-06/ENISA_Technical_implementation_guidance_on_cybersecurity_risk_management_measures_version_1.0.pdf
 4. OWASP Application Security Verification Standard, stable version 5.0.0:
    https://owasp.org/www-project-application-security-verification-standard/
 
