@@ -188,6 +188,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         amount = _positive_integer(payload.get("amount_ngwee"))
         currency = payload.get("currency")
         reference = _optional_reference(payload.get("reference"))
+        key = request.headers.get("Idempotency-Key", "")
         if not isinstance(customer_id, str) or not customer_id:
             return _error("invalid_customer", "A customer_id is required.", 400)
         if amount is None:
@@ -196,10 +197,14 @@ def create_app(test_config: dict | None = None) -> Flask:
             return _error("invalid_currency", "Only ZMW is supported by this first release.", 400)
         if reference is False:
             return _error("invalid_reference", "Reference must be at most 80 printable characters.", 400)
+        if not _valid_idempotency_key(key):
+            return _error("idempotency_key_required", "Provide an Idempotency-Key header.", 400)
+
         result = create_credit_sale(
-            customer_id, amount, currency, reference, g.user["id"]
+            customer_id, amount, currency, reference, key, g.user["id"]
         )
-        return jsonify(result), 201
+        status = 200 if result.pop("replayed", False) else 201
+        return jsonify(result), status
 
     @app.post("/api/v1/repayments")
     def api_record_repayment():
@@ -223,21 +228,12 @@ def create_app(test_config: dict | None = None) -> Flask:
             return _error("invalid_amount", "amount_ngwee must be a positive integer.", 400)
         if currency != "ZMW":
             return _error("invalid_currency", "Only ZMW is supported by this first release.", 400)
-        if method not in {"cash", "card", "mobile_money"}:
+        if not isinstance(method, str) or method not in {"cash", "card", "mobile_money"}:
             return _error("invalid_payment_method", "Use cash, card or mobile_money.", 400)
         if reference is False:
             return _error("invalid_reference", "Reference must be at most 80 printable characters.", 400)
-        if (
-            not isinstance(key, str)
-            or not 1 <= len(key) <= 128
-            or key != key.strip()
-            or not key.isprintable()
-        ):
-            return _error(
-                "idempotency_key_required",
-                "Provide a unique Idempotency-Key header of 1–128 printable characters.",
-                400,
-            )
+        if not _valid_idempotency_key(key):
+            return _error("idempotency_key_required", "Provide an Idempotency-Key header.", 400)
 
         result = record_repayment(
             customer_id, amount, currency, method, reference, key, g.user["id"]
@@ -314,6 +310,15 @@ def _optional_reference(value):
     if len(cleaned) > 80 or (cleaned and not cleaned.isprintable()):
         return False
     return cleaned or None
+
+
+def _valid_idempotency_key(key) -> bool:
+    return (
+        isinstance(key, str)
+        and 1 <= len(key) <= 128
+        and key == key.strip()
+        and key.isprintable()
+    )
 
 
 def _require_user(roles: set[str] | None = None):
