@@ -24,7 +24,7 @@ def _id() -> str:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 @contextmanager
@@ -61,6 +61,32 @@ def _balance(connection, customer_id: str) -> int:
     return int(row["balance_ngwee"])
 
 
+def _request_hash(material: dict) -> str:
+    encoded = json.dumps(
+        material, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _existing_idempotent_result(connection, key: str, request_hash: str):
+    existing = connection.execute(
+        "SELECT request_hash, response_json FROM ledger_entries "
+        "WHERE idempotency_key = ?",
+        (key,),
+    ).fetchone()
+    if existing is None:
+        return None
+    if existing["request_hash"] != request_hash:
+        raise DomainError(
+            "idempotency_conflict",
+            "This Idempotency-Key was already used with a different request or operator.",
+            409,
+        )
+    result = json.loads(existing["response_json"])
+    result["replayed"] = True
+    return result
+
+
 def _audit(connection, actor_id: str, action: str, entity_type: str,
            entity_id: str, details: dict) -> None:
     connection.execute(
@@ -93,73 +119,85 @@ def create_customer(name: str, actor_id: str) -> dict:
 
 
 def create_credit_sale(customer_id: str, amount_ngwee: int, currency: str,
-                       reference: str | None, actor_id: str) -> dict:
+                       reference: str | None, idempotency_key: str,
+                       actor_id: str) -> dict:
     connection = get_db()
-    entry_id = _id()
-    created_at = _now()
+    request_hash = _request_hash(
+        {
+            "entry_type": "credit_sale",
+            "customer_id": customer_id,
+            "amount_ngwee": amount_ngwee,
+            "currency": currency,
+            "reference": reference,
+            "actor_id": actor_id,
+        }
+    )
     with _transaction(connection):
+        replay = _existing_idempotent_result(connection, idempotency_key, request_hash)
+        if replay is not None:
+            return replay
+
         if not _customer_exists(connection, customer_id):
             raise DomainError("customer_not_found", "Customer was not found.", 404)
+
+        entry_id = _id()
+        created_at = _now()
         connection.execute(
             """
             INSERT INTO ledger_entries
                 (id, customer_id, entry_type, amount_ngwee, currency,
                  payment_method, reference, idempotency_key, request_hash,
                  response_json, created_by, created_at)
-            VALUES (?, ?, 'credit_sale', ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?)
+            VALUES (?, ?, 'credit_sale', ?, ?, NULL, ?, ?, ?, NULL, ?, ?)
             """,
-            (entry_id, customer_id, amount_ngwee, currency, reference, actor_id, created_at),
+            (
+                entry_id, customer_id, amount_ngwee, currency, reference,
+                idempotency_key, request_hash, actor_id, created_at,
+            ),
         )
-        balance = _balance(connection, customer_id)
+        result = {
+            "entry": {
+                "id": entry_id,
+                "customer_id": customer_id,
+                "entry_type": "credit_sale",
+                "amount_ngwee": amount_ngwee,
+                "currency": currency,
+                "reference": reference,
+                "created_at": created_at,
+            },
+            "balance_ngwee": _balance(connection, customer_id),
+        }
+        connection.execute(
+            "UPDATE ledger_entries SET response_json = ? WHERE id = ?",
+            (json.dumps(result, sort_keys=True, separators=(",", ":")), entry_id),
+        )
         _audit(
             connection, actor_id, "credit_sale.created", "ledger_entry", entry_id,
             {"customer_id": customer_id, "amount_ngwee": amount_ngwee, "currency": currency},
         )
-    return {
-        "entry": {
-            "id": entry_id,
-            "customer_id": customer_id,
-            "entry_type": "credit_sale",
-            "amount_ngwee": amount_ngwee,
-            "currency": currency,
-            "reference": reference,
-            "created_at": created_at,
-        },
-        "balance_ngwee": balance,
-    }
+    return result
 
 
 def record_repayment(customer_id: str, amount_ngwee: int, currency: str,
                      payment_method: str, reference: str | None,
                      idempotency_key: str, actor_id: str) -> dict:
     connection = get_db()
-    request_material = {
-        "customer_id": customer_id,
-        "amount_ngwee": amount_ngwee,
-        "currency": currency,
-        "payment_method": payment_method,
-        "reference": reference,
-    }
-    request_hash = hashlib.sha256(
-        json.dumps(request_material, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    request_hash = _request_hash(
+        {
+            "entry_type": "repayment",
+            "customer_id": customer_id,
+            "amount_ngwee": amount_ngwee,
+            "currency": currency,
+            "payment_method": payment_method,
+            "reference": reference,
+            "actor_id": actor_id,
+        }
+    )
 
     with _transaction(connection):
-        existing = connection.execute(
-            "SELECT request_hash, response_json FROM ledger_entries "
-            "WHERE idempotency_key = ?",
-            (idempotency_key,),
-        ).fetchone()
-        if existing is not None:
-            if existing["request_hash"] != request_hash:
-                raise DomainError(
-                    "idempotency_conflict",
-                    "This Idempotency-Key was already used with a different request.",
-                    409,
-                )
-            result = json.loads(existing["response_json"])
-            result["replayed"] = True
-            return result
+        replay = _existing_idempotent_result(connection, idempotency_key, request_hash)
+        if replay is not None:
+            return replay
 
         if not _customer_exists(connection, customer_id):
             raise DomainError("customer_not_found", "Customer was not found.", 404)
@@ -198,7 +236,6 @@ def record_repayment(customer_id: str, amount_ngwee: int, currency: str,
                 (_id(), entry_id, amount_ngwee, actor_id, created_at),
             )
 
-        balance_after = _balance(connection, customer_id)
         result = {
             "entry": {
                 "id": entry_id,
@@ -210,7 +247,7 @@ def record_repayment(customer_id: str, amount_ngwee: int, currency: str,
                 "reference": reference,
                 "created_at": created_at,
             },
-            "balance_ngwee": balance_after,
+            "balance_ngwee": _balance(connection, customer_id),
         }
         connection.execute(
             "UPDATE ledger_entries SET response_json = ? WHERE id = ?",
@@ -243,7 +280,7 @@ def get_customer_statement(customer_id: str) -> dict:
                reference, created_by, created_at
         FROM ledger_entries
         WHERE customer_id = ?
-        ORDER BY created_at, id
+        ORDER BY rowid
         """,
         (customer_id,),
     ).fetchall()
