@@ -203,8 +203,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         result = create_credit_sale(
             customer_id, amount, currency, reference, key, g.user["id"]
         )
-        status = 200 if result.pop("replayed", False) else 201
-        return jsonify(result), status
+        replayed = bool(result.get("replayed", False))
+        return jsonify(result), 200 if replayed else 201
 
     @app.post("/api/v1/repayments")
     def api_record_repayment():
