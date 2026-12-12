@@ -34,21 +34,16 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
     currency TEXT NOT NULL CHECK (currency = 'ZMW'),
     payment_method TEXT,
     reference TEXT,
-    idempotency_key TEXT UNIQUE,
-    request_hash TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    request_hash TEXT NOT NULL,
     response_json TEXT,
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     CHECK (
-        (entry_type = 'credit_sale'
-            AND payment_method IS NULL
-            AND idempotency_key IS NULL
-            AND request_hash IS NULL)
+        (entry_type = 'credit_sale' AND payment_method IS NULL)
         OR
         (entry_type = 'repayment'
-            AND payment_method IN ('cash', 'card', 'mobile_money')
-            AND idempotency_key IS NOT NULL
-            AND request_hash IS NOT NULL)
+            AND payment_method IN ('cash', 'card', 'mobile_money'))
     )
 );
 
