@@ -2,39 +2,148 @@
 
 **Chitalu Software Solutions**
 
-A planned operations platform for customer credit, repayment reconciliation, cash closing, expenses, approvals and follow-up tasks. The repository begins with the agreed architecture and API design. The application is not yet implemented or deployed; the first delivery milestone is an executable credit-to-payment workflow with tests.
+A small-business operations application focused on traceable customer credit,
+repayment reconciliation and cash integrity. The first release is an API-first
+vertical slice built with Flask and SQLite.
 
-Start with the [credit and repayment walkthrough](docs/FIRST_SLICE.md). It specifies the expected balances, how repayment retries work and which records the first implementation must write together.
+This is a demonstrator using fictional data. It is not a production accounting
+system and must not be connected to live customer or payment data.
 
-## Product scope
+## Implemented in the first slice
 
-- Customer credit sales, partial repayments and statements.
-- Daily cash closing with opening float, cash movements and discrepancies.
-- Expense requests, approvals and payment tracking.
-- Scheduled follow-up tasks and owner reporting.
-- Role-based access, correction history and restore-tested backups.
+- Create customer records with a minimal data model.
+- Record an authorised credit sale in integer ngwee.
+- Record cash, card or mobile-money repayments.
+- Derive customer balances from ledger entries.
+- Require an idempotency key for every financial write.
+- Return the original result for a retry; reject reuse of a key for a different
+  request or operator.
+- Add a till cash movement only for a cash repayment.
+- Write each ledger entry, related cash movement and audit event atomically.
+- Enforce admin/manager/cashier roles on the server.
+- Protect authenticated state-changing requests with CSRF tokens.
+- Store password hashes rather than plaintext passwords.
 
-## Architecture
+## Technology
 
-Flask application factory with separate domain models, services, repositories and HTTP routes. SQLite is a candidate for a single-instance local installation; a hosted multi-instance service should use an appropriate managed database. Production data must not live in a serverless deployment's temporary filesystem.
+- Python 3.10+
+- Flask 3.1.3
+- SQLite
+- Python unittest
+- GitHub Actions
 
-Read the [architecture](docs/ARCHITECTURE.md), [API proposal](docs/API.md) and [delivery plan](docs/DELIVERY_PLAN.md).
+Amounts are stored as integer ngwee. The API accepts only ZMW in this first
+release. Floating-point, boolean, zero and negative amounts are rejected.
 
-## Status
+## Local setup
 
-Design baseline only. There are no running endpoints, financial records or production credentials in this repository. No passing application tests are claimed yet. The aim is a complete, tested release; roadmap milestones organize implementation rather than substitute for working features.
+Create and activate a virtual environment, then install the pinned dependency:
 
-## Local checkout
+~~~bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+~~~
 
-Clone the repository using the complete remote URL:
+Set a local secret key and initialise the database:
 
-```bash
-git clone https://github.com/josephchitalu2/chitalu-business-automation.git
-cd chitalu-business-automation
-```
+~~~bash
+export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export APP_ENV=development
+flask --app run.py init-db
+~~~
 
-Run `python3 scripts/check_docs.py` from this directory to check local documentation links.
+Create an operator. The password is prompted without being displayed:
+
+~~~bash
+flask --app run.py create-user manager01 --role manager
+~~~
+
+Start the development server on loopback only:
+
+~~~bash
+flask --app run.py run --host 127.0.0.1 --port 5000
+~~~
+
+Do not use Flask's development server for production deployment.
+
+## API walkthrough
+
+All API routes are under /api/v1. Sign in first:
+
+~~~bash
+curl -i -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"username":"manager01","password":"YOUR_LOCAL_PASSWORD"}' \
+  http://127.0.0.1:5000/api/v1/auth/login
+~~~
+
+Copy the csrf_token from the response. Use the returned token and session
+cookie for each state-changing request.
+
+Create a fictional customer:
+
+~~~bash
+curl -i -b cookies.txt -H 'Content-Type: application/json' \
+  -H 'X-CSRF-Token: YOUR_CSRF_TOKEN' \
+  -d '{"name":"Demo Customer"}' \
+  http://127.0.0.1:5000/api/v1/customers
+~~~
+
+Record a K2,000.00 credit sale (200000 ngwee):
+
+~~~bash
+curl -i -b cookies.txt -H 'Content-Type: application/json' \
+  -H 'X-CSRF-Token: YOUR_CSRF_TOKEN' \
+  -H 'Idempotency-Key: credit-demo-001' \
+  -d '{"customer_id":"CUSTOMER_ID","amount_ngwee":200000,"currency":"ZMW"}' \
+  http://127.0.0.1:5000/api/v1/credit-sales
+~~~
+
+Record a K750.00 cash repayment:
+
+~~~bash
+curl -i -b cookies.txt -H 'Content-Type: application/json' \
+  -H 'X-CSRF-Token: YOUR_CSRF_TOKEN' \
+  -H 'Idempotency-Key: repayment-demo-001' \
+  -d '{"customer_id":"CUSTOMER_ID","amount_ngwee":75000,"currency":"ZMW","payment_method":"cash"}' \
+  http://127.0.0.1:5000/api/v1/repayments
+~~~
+
+Retry the exact request with the same Idempotency-Key. The API returns the
+original result without adding another ledger entry, repayment or cash
+movement. Reusing the key with a different request or operator returns HTTP 409.
+
+Retrieve the statement:
+
+~~~bash
+curl -i -b cookies.txt \
+  http://127.0.0.1:5000/api/v1/customers/CUSTOMER_ID/statement
+~~~
+
+## Verification
+
+~~~bash
+python3 scripts/check_docs.py
+python3 -m unittest discover -s tests -v
+python3 -m pip check
+~~~
+
+See Verification in docs/TESTING.md, the first workflow in docs/FIRST_SLICE.md,
+the API description in docs/API.md and the security baseline in
+docs/SECURITY_BASELINE.md.
+
+## Scope not yet implemented
+
+Cash closing and reconciliation, expenses and approvals, scheduled follow-ups,
+a browser dashboard, automated backup/restore, deployment automation, MFA,
+rate limiting, retention/deletion workflows and production monitoring remain
+future work. Passing this repository's tests does not certify the application
+or establish legal compliance.
 
 ## Maintenance
 
-[Verification](docs/TESTING.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
+- Architecture: docs/ARCHITECTURE.md
+- API: docs/API.md
+- Security baseline: docs/SECURITY_BASELINE.md
+- Security reporting: SECURITY.md
+- Contributing: CONTRIBUTING.md

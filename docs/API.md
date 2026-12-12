@@ -1,21 +1,59 @@
-# API Proposal
+# API
 
-These endpoints are design contracts, not implemented routes. Base prefix: /api/v1. Authentication and authorization are required before exposing business records.
+The implemented API uses the /api/v1 prefix. JSON is used for request and
+response bodies. All routes except /healthz and login require an authenticated
+session. State-changing authenticated requests require the X-CSRF-Token header
+returned by login.
 
-| Method | Path | Intended behavior |
+## Implemented routes
+
+| Method | Path | Permission | Behavior |
+|---|---|---|---|
+| GET | /healthz | Public | Basic process health response; does not expose business records. |
+| POST | /api/v1/auth/login | Public | Verify credentials, create a signed session and return a CSRF token. |
+| POST | /api/v1/auth/logout | Authenticated | Clear the current session. |
+| POST | /api/v1/customers | Admin, manager | Create a customer using a name-only data model. |
+| POST | /api/v1/credit-sales | Admin, manager | Record a credit sale; requires Idempotency-Key. |
+| POST | /api/v1/repayments | Admin, manager, cashier | Record a repayment; requires Idempotency-Key and payment_method. |
+| GET | /api/v1/customers/{id}/statement | Authenticated | Calculate the statement and outstanding balance from ledger entries. |
+
+## Financial write rules
+
+- Amounts must be positive JSON integers in ngwee; booleans and floats are
+  rejected.
+- Currency must be ZMW in this first release.
+- Idempotency keys are unique across financial writes. Repeating the same
+  request as the same operator returns the original result. Reusing the key
+  with a different request or operator returns HTTP 409.
+- A repayment cannot exceed the current outstanding balance.
+- Only a cash repayment creates a physical till cash movement. Card and
+  mobile-money repayments reduce the customer balance without increasing
+  physical cash.
+- Ledger, applicable cash movement and audit record are written in one
+  SQLite transaction.
+
+## Authentication and errors
+
+User accounts are created through the Flask CLI, not a public registration
+endpoint. Passwords are hashed. Sessions use HttpOnly and SameSite Strict
+cookies; cookies are Secure when APP_ENV=production. Authenticated writes
+require the CSRF token returned by login.
+
+Errors use a JSON object with an error code and message. The API does not return
+stack traces to clients.
+
+## Planned routes (not implemented)
+
+| Method | Proposed path | Intended behavior |
 |---|---|---|
-| POST | /customers | Create customer |
-| GET | /customers | Search authorized customer records with pagination |
-| POST | /credit-sales | Record authorized sale on credit |
-| POST | /repayments | Record payment with an idempotency key |
-| GET | /customers/{id}/statement | Calculate statement from ledger records |
-| POST | /cash-movements | Record cash addition/removal with reason and actor |
-| POST | /closings | Snapshot expected cash and record counted cash |
-| GET | /closings/{id} | Retrieve discrepancy and supporting movements |
-| POST | /expenses | Request an expense |
-| POST | /expenses/{id}/decisions | Record authorized approval/rejection |
-| POST | /expenses/{id}/payments | Record actual payment separately |
-| GET | /tasks | View follow-up work |
-| PATCH | /tasks/{id} | Change task status under allowed transitions |
+| GET | /api/v1/customers | Search authorised customer records with pagination. |
+| POST | /api/v1/cash-movements | Record authorised cash additions/removals with reason and actor. |
+| POST | /api/v1/closings | Snapshot expected cash and record counted cash. |
+| GET | /api/v1/closings/{id} | Retrieve discrepancy and supporting movements. |
+| POST | /api/v1/expenses | Request an expense. |
+| POST | /api/v1/expenses/{id}/decisions | Record authorised approval/rejection. |
+| POST | /api/v1/expenses/{id}/payments | Record actual payment separately from approval. |
+| GET | /api/v1/tasks | View follow-up work. |
+| PATCH | /api/v1/tasks/{id} | Change task status under allowed transitions. |
 
-Use explicit integer amount_ngwee fields and a currency field. Validate method, reference, customer and authorization relationships. Keep request identifiers for retry-safe financial writes. Paginate lists, reject invalid state transitions and return consistent errors without leaking private records.
+Do not describe planned routes as available endpoints.
