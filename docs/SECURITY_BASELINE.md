@@ -43,7 +43,7 @@ not a certified product, legal compliance assessment or attestation.
 | Request integrity | CSRF token required on authenticated state-changing requests. | Add automated browser-level checks if a browser interface is introduced. |
 | Authorisation | Server-side role checks; only admin/manager can create credit sales. | Review every future route and permission transition. |
 | Financial integrity | Money is integer ngwee; ledger, cash movement and audit writes share one database transaction. | Add corrections/reversals, cash closing and restore-tested backups. |
-| Retry safety | Repayment idempotency key and request hash prevent duplicate writes and conflicting retries. | Define key retention and operational cleanup policy. |
+| Retry safety | Credit-sale and repayment idempotency keys with request hashes prevent duplicate writes and conflicting retries. | Define key retention and operational cleanup policy. |
 | Auditability | Minimal actor/action/entity audit records are written in the same transaction. | Add protected export, retention and review procedures. |
 | HTTP hardening | CSP, nosniff, Referrer-Policy, Permissions-Policy and no-store headers. | Add HTTPS deployment checks and a production security review. |
 | Test data | Automated tests use fictional customers and synthetic records. | Never commit real customer, staff or financial records. |
