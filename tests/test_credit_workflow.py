@@ -73,6 +73,15 @@ class CreditWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()["customer"]["id"]
 
+    def open_cash_session(self, headers, opening_float_ngwee=0):
+        response = self.client.post(
+            "/api/v1/cash-sessions",
+            json={"opening_float_ngwee": opening_float_ngwee},
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 201, response.get_json())
+        return response.get_json()["session"]
+
     def post_credit(self, headers, customer_id, amount, key="credit-001"):
         return self.client.post(
             "/api/v1/credit-sales",
@@ -107,6 +116,7 @@ class CreditWorkflowTests(unittest.TestCase):
     def test_credit_partial_cash_repayment_idempotency_and_final_payment(self):
         headers = self.login()
         customer_id = self.create_customer(headers)
+        self.open_cash_session(headers, 50_000)
 
         credit = self.post_credit(headers, customer_id, 200_000)
         self.assertEqual(credit.status_code, 201, credit.get_json())
@@ -151,7 +161,7 @@ class CreditWorkflowTests(unittest.TestCase):
         self.assertEqual(statement.status_code, 200)
         self.assertEqual(statement.get_json()["balance_ngwee"], 0)
         self.assertEqual(len(statement.get_json()["items"]), 3)
-        self.assertEqual(self.count_rows("audit_events"), 4)
+        self.assertEqual(self.count_rows("audit_events"), 5)
 
     def test_cashier_cannot_authorise_credit_sale(self):
         manager_headers = self.login()
@@ -184,6 +194,7 @@ class CreditWorkflowTests(unittest.TestCase):
     def test_overpayment_is_rejected_without_changing_ledger(self):
         headers = self.login()
         customer_id = self.create_customer(headers)
+        self.open_cash_session(headers, 0)
         self.post_credit(headers, customer_id, 20_000)
         response = self.post_repayment(
             headers, customer_id, 20_001, "cash", "too-much"
@@ -211,6 +222,68 @@ class CreditWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertEqual(self.count_rows("ledger_entries"), 0)
         self.assertEqual(self.count_rows("audit_events"), 1)
+
+
+    def test_cash_session_close_calculates_float_movements_and_variance(self):
+        headers = self.login()
+        customer_id = self.create_customer(headers)
+        opened = self.open_cash_session(headers, 50_000)
+        self.assertEqual(opened["expected_cash_ngwee"], 50_000)
+
+        self.post_credit(headers, customer_id, 20_000, "cash-session-credit")
+        cash_payment = self.post_repayment(
+            headers, customer_id, 5_000, "cash", "cash-session-payment"
+        )
+        self.assertEqual(cash_payment.status_code, 201, cash_payment.get_json())
+
+        current = self.client.get(
+            "/api/v1/cash-sessions/current"
+        ).get_json()["session"]
+        self.assertEqual(current["expected_cash_ngwee"], 55_000)
+
+        closed = self.client.post(
+            "/api/v1/cash-sessions/close",
+            json={"counted_cash_ngwee": 54_000, "notes": "Synthetic test close"},
+            headers=headers,
+        )
+        self.assertEqual(closed.status_code, 200, closed.get_json())
+        session = closed.get_json()["session"]
+        self.assertEqual(session["expected_cash_ngwee"], 55_000)
+        self.assertEqual(session["counted_cash_ngwee"], 54_000)
+        self.assertEqual(session["variance_ngwee"], -1_000)
+        self.assertEqual(session["status"], "closed")
+        self.assertIsNone(
+            self.client.get("/api/v1/cash-sessions/current").get_json()["session"]
+        )
+
+    def test_cash_repayment_requires_an_open_session(self):
+        headers = self.login()
+        customer_id = self.create_customer(headers)
+        self.post_credit(headers, customer_id, 20_000, "without-session-credit")
+        response = self.post_repayment(
+            headers, customer_id, 5_000, "cash", "without-session-payment"
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.get_json()["error"]["code"], "cash_session_required")
+        self.assertEqual(self.count_rows("ledger_entries"), 1)
+        self.assertEqual(self.count_rows("cash_movements"), 0)
+
+    def test_only_one_cash_session_can_be_open_and_zero_count_is_valid(self):
+        headers = self.login()
+        self.open_cash_session(headers, 0)
+        second = self.client.post(
+            "/api/v1/cash-sessions",
+            json={"opening_float_ngwee": 0},
+            headers=headers,
+        )
+        self.assertEqual(second.status_code, 409)
+        closed = self.client.post(
+            "/api/v1/cash-sessions/close",
+            json={"counted_cash_ngwee": 0},
+            headers=headers,
+        )
+        self.assertEqual(closed.status_code, 200, closed.get_json())
+        self.assertEqual(closed.get_json()["session"]["variance_ngwee"], 0)
 
     def test_security_headers_are_present(self):
         response = self.client.get("/healthz")
