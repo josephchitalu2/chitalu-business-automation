@@ -202,6 +202,17 @@ def record_repayment(customer_id: str, amount_ngwee: int, currency: str,
         if not _customer_exists(connection, customer_id):
             raise DomainError("customer_not_found", "Customer was not found.", 404)
 
+        if payment_method == "cash":
+            open_session = connection.execute(
+                "SELECT 1 FROM cash_sessions WHERE status = 'open' LIMIT 1"
+            ).fetchone()
+            if open_session is None:
+                raise DomainError(
+                    "cash_session_required",
+                    "Open a cash session before recording a cash repayment.",
+                    409,
+                )
+
         balance_before = _balance(connection, customer_id)
         if amount_ngwee > balance_before:
             raise DomainError(

@@ -20,6 +20,10 @@ system and must not be connected to live customer or payment data.
   request or operator.
 - Add a till cash movement only for a cash repayment.
 - Write each ledger entry, related cash movement and audit event atomically.
+- Open one daily cash session with an opening float and restrict cash repayments
+  to an active session.
+- Calculate expected drawer cash from the float and cash movements; close with
+  a counted amount and recorded variance.
 - Enforce admin/manager/cashier roles on the server.
 - Protect authenticated state-changing requests with CSRF tokens.
 - Store password hashes rather than plaintext passwords.
@@ -134,10 +138,10 @@ docs/SECURITY_BASELINE.md.
 
 ## Scope not yet implemented
 
-Cash closing and reconciliation, expenses and approvals, scheduled follow-ups,
-a browser dashboard, automated backup/restore, deployment automation, MFA,
-rate limiting, retention/deletion workflows and production monitoring remain
-future work. Passing this repository's tests does not certify the application
+Non-sale cash adjustments, cashier/register-specific drawers, historical close
+lookup, expenses and approvals, scheduled follow-ups, a browser dashboard,
+automated backup/restore, deployment automation, MFA, rate limiting,
+retention/deletion workflows and production monitoring remain future work. Passing this repository's tests does not certify the application
 or establish legal compliance.
 
 ## Maintenance
