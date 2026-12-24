@@ -74,6 +74,35 @@ CREATE TABLE IF NOT EXISTS audit_events (
 
 CREATE INDEX IF NOT EXISTS idx_audit_entity_created
     ON audit_events(entity_type, entity_id, created_at);
+
+
+CREATE TABLE IF NOT EXISTS cash_sessions (
+    id TEXT PRIMARY KEY,
+    opened_at TEXT NOT NULL,
+    opened_by TEXT NOT NULL REFERENCES users(id),
+    opening_float_ngwee INTEGER NOT NULL CHECK (
+        typeof(opening_float_ngwee) = 'integer' AND opening_float_ngwee >= 0
+    ),
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    closed_at TEXT,
+    closed_by TEXT REFERENCES users(id),
+    expected_cash_ngwee INTEGER,
+    counted_cash_ngwee INTEGER,
+    variance_ngwee INTEGER,
+    notes TEXT NOT NULL DEFAULT '',
+    CHECK (
+        (status = 'open' AND closed_at IS NULL AND closed_by IS NULL
+            AND expected_cash_ngwee IS NULL AND counted_cash_ngwee IS NULL
+            AND variance_ngwee IS NULL)
+        OR
+        (status = 'closed' AND closed_at IS NOT NULL AND closed_by IS NOT NULL
+            AND expected_cash_ngwee IS NOT NULL AND counted_cash_ngwee IS NOT NULL
+            AND variance_ngwee IS NOT NULL)
+    )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_open_cash_session
+    ON cash_sessions(status) WHERE status = 'open';
 """
 
 

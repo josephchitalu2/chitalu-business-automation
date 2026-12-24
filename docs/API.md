@@ -16,6 +16,9 @@ returned by login.
 | POST | /api/v1/credit-sales | Admin, manager | Record a credit sale; requires Idempotency-Key. |
 | POST | /api/v1/repayments | Admin, manager, cashier | Record a repayment; requires Idempotency-Key and payment_method. |
 | GET | /api/v1/customers/{id}/statement | Authenticated | Calculate the statement and outstanding balance from ledger entries. |
+| POST | /api/v1/cash-sessions | Admin, manager | Open the single daily cash session with an opening float in ngwee. |
+| GET | /api/v1/cash-sessions/current | Authenticated | Show the active session and expected physical cash. |
+| POST | /api/v1/cash-sessions/close | Admin, manager | Close the session using counted cash; calculate and record variance. |
 
 ## Financial write rules
 
@@ -31,6 +34,14 @@ returned by login.
   physical cash.
 - Ledger, applicable cash movement and audit record are written in one
   SQLite transaction.
+- Cash repayments require an open cash session. The opening float plus cash
+  movements since opening forms the expected drawer balance.
+- Closing records expected cash, counted cash and variance (counted minus
+  expected) atomically. Zero is a valid float or count; negative values are
+  rejected.
+- Only one cash session can be open at a time. The current model records cash
+  movements by timestamp; it does not yet provide a cashier-specific drawer
+  assignment or multi-register support.
 
 ## Authentication and errors
 
@@ -47,9 +58,8 @@ stack traces to clients.
 | Method | Proposed path | Intended behavior |
 |---|---|---|
 | GET | /api/v1/customers | Search authorised customer records with pagination. |
-| POST | /api/v1/cash-movements | Record authorised cash additions/removals with reason and actor. |
-| POST | /api/v1/closings | Snapshot expected cash and record counted cash. |
-| GET | /api/v1/closings/{id} | Retrieve discrepancy and supporting movements. |
+| POST | /api/v1/cash-movements | Record authorised non-sale cash adjustments with reason and actor. |
+| GET | /api/v1/cash-sessions/{id} | Retrieve a historical close and its recorded variance. |
 | POST | /api/v1/expenses | Request an expense. |
 | POST | /api/v1/expenses/{id}/decisions | Record authorised approval/rejection. |
 | POST | /api/v1/expenses/{id}/payments | Record actual payment separately from approval. |
