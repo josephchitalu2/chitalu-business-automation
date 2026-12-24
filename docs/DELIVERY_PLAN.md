@@ -16,15 +16,19 @@ recovery. Deliver one verified vertical slice at a time.
 3. [Initial controls implemented; production work remains] Add password hashing,
    signed sessions, CSRF protection, role checks, HTTP security headers and
    explicit secret configuration.
-4. [Next] Add cash movements, daily reconciliation, opening float, counted cash
-   and discrepancy review.
-5. [Later] Add expenses and approval/payment separation.
-6. [Later] Add persistent follow-up tasks, owner reports and scheduled work.
+4. [Implemented on dependent branch; CI/review pending] Add a single open cash
+   session, opening float, cash-only expected-balance calculation, counted cash,
+   variance and transactional audit event. Cash repayments now require an open
+   session.
+5. [Next] Add non-sale cash adjustments with reasons, historical close lookup,
+   cashier/register ownership and a tested close/reopen operating procedure.
+6. [Later] Add expenses and approval/payment separation.
+7. [Later] Add persistent follow-up tasks, owner reports and scheduled work.
    Do not send customer messages without an agreed communication policy and a
    configured provider.
-7. [Release gate] Verify UI, concurrency/retries, permissions, backup restoration,
+8. [Release gate] Verify UI, concurrency/retries, permissions, backup restoration,
    deployment persistence, dependency health and operational documentation.
-8. [Pilot gate] Run a controlled pilot with fictional or explicitly authorised
+9. [Pilot gate] Run a controlled pilot with fictional or explicitly authorised
    data, document outcomes and maintain release history.
 
 Each milestone must identify implemented behavior, test evidence and remaining

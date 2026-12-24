@@ -22,6 +22,11 @@ from .ledger import (
     get_customer_statement,
     record_repayment,
 )
+from .cash_sessions import (
+    close_cash_session,
+    get_current_cash_session,
+    open_cash_session,
+)
 
 _USERNAME = re.compile(r"^[A-Za-z0-9._-]{3,50}$")
 _ALLOWED_ROLES = ("admin", "manager", "cashier")
@@ -157,6 +162,60 @@ def create_app(test_config: dict | None = None) -> Flask:
             return denial
         session.clear()
         return jsonify({"status": "logged_out"})
+
+    @app.post("/api/v1/cash-sessions")
+    def api_open_cash_session():
+        denial = _require_user({"admin", "manager"})
+        if denial:
+            return denial
+        payload = _json_object()
+        if payload is None or not _only_keys(payload, {"opening_float_ngwee"}):
+            return _error("invalid_request", "Provide opening_float_ngwee as JSON.", 400)
+        opening_float = _non_negative_integer(payload.get("opening_float_ngwee"))
+        if opening_float is None:
+            return _error(
+                "invalid_amount",
+                "opening_float_ngwee must be a non-negative integer.",
+                400,
+            )
+        result = open_cash_session(opening_float, g.user["id"])
+        return jsonify({"session": result}), 201
+
+    @app.get("/api/v1/cash-sessions/current")
+    def api_current_cash_session():
+        denial = _require_user()
+        if denial:
+            return denial
+        return jsonify({"session": get_current_cash_session()})
+
+    @app.post("/api/v1/cash-sessions/close")
+    def api_close_cash_session():
+        denial = _require_user({"admin", "manager"})
+        if denial:
+            return denial
+        payload = _json_object()
+        if payload is None or not _only_keys(payload, {"counted_cash_ngwee", "notes"}):
+            return _error(
+                "invalid_request",
+                "Provide counted_cash_ngwee and optional notes as JSON.",
+                400,
+            )
+        counted = _non_negative_integer(payload.get("counted_cash_ngwee"))
+        notes = payload.get("notes", "")
+        if counted is None:
+            return _error(
+                "invalid_amount",
+                "counted_cash_ngwee must be a non-negative integer.",
+                400,
+            )
+        if (
+            not isinstance(notes, str)
+            or len(notes) > 500
+            or (notes and not notes.isprintable())
+        ):
+            return _error("invalid_notes", "Notes must be printable text up to 500 characters.", 400)
+        result = close_cash_session(counted, notes.strip(), g.user["id"])
+        return jsonify({"session": result})
 
     @app.post("/api/v1/customers")
     def api_create_customer():
@@ -297,6 +356,12 @@ def _only_keys(payload: dict, allowed: set[str]) -> bool:
 
 def _positive_integer(value) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _non_negative_integer(value) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
 
