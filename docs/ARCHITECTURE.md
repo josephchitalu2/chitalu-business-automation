@@ -1,44 +1,64 @@
 # Application Architecture
 
-## Decisions
-
-This is the proposed file layout. Keep credit, reconciliation and approval rules in services, database access in repositories, and HTTP request handling in routes.
+## Implemented first-slice structure
 
 | Path | Responsibility |
 |---|---|
-| app/__init__.py | create_app factory, blueprints, CLI registration and error handling |
-| app/config.py | validated configuration and environment selection |
-| app/database.py | connections, transactions, foreign-key enforcement and request cleanup |
-| app/models/credit.py | customer, credit sale, repayment and statement domain objects |
-| app/models/transaction.py | cash movement, closing and discrepancy domain objects |
-| app/models/workflow.py | expense approval and task domain objects |
-| app/services/ | credit, reconciliation, approval and task business rules |
-| app/repositories/ | parameterized SQL and mapping records to domain objects |
-| app/routes/ | authenticated HTTP controllers; route-to-service calls |
-| app/templates/ and app/static/ | rendered pages, styles and browser behavior |
-| migrations/ | versioned database changes |
-| tests/ | domain, repository, API authorization and workflow tests |
-| run.py | local web-server entry point; not a console input loop |
-| wsgi.py | production WSGI application export |
+| app/__init__.py | Flask application factory, API routes, request checks, error handling and CLI commands. |
+| app/db.py | SQLite schema, per-request connections, foreign-key enforcement and cleanup. |
+| app/ledger.py | Customer, credit-sale, repayment, statement and audit business rules. |
+| run.py | Flask development and WSGI entry point. |
+| tests/test_credit_workflow.py | Integration tests using a temporary database and fictional records. |
+| docs/ | API contract, acceptance walkthrough, security baseline and verification guidance. |
 
-If a CLI is needed, implement it separately through Flask commands or a dedicated console entry point. Initialization and migrations must be deliberate operations, not schema mutation on every HTTP request.
+The next refactoring step may separate route handlers, authentication,
+repositories and domain services as the product grows. Do not add layers solely
+for appearance; keep financial rules testable and independent of HTTP handling.
 
 ## Data integrity
 
-Use integer ngwee for stored amounts or a carefully defined Decimal boundary; never binary floating point for money. A statement balance is computed from credit sales, repayments and explicit corrections, not an independently editable number.
+- Store money as positive integer ngwee and calculate balances from signed
+  ledger entries. Never use binary floating point for money.
+- Store the currency with each financial entry. This first slice accepts ZMW.
+- Every financial write requires an idempotency key. The request hash includes
+  the operator identity so another operator cannot replay a known key to obtain
+  a previous response.
+- Repayment recording, balance checks, any applicable cash movement and the
+  audit write occur inside one SQLite transaction.
+- A credit sale creates a customer liability but does not create physical till
+  cash. Only a cash repayment creates a till inflow. Card and mobile-money
+  repayments reduce the customer balance without increasing physical cash.
+- Reject an overpayment rather than silently creating a negative balance.
+- Use database constraints and foreign keys as a second line of validation.
+- The first slice records audit events with actor, action, entity, time and
+  minimal details. Do not put customer names or sensitive data into audit details.
 
-Record actor, timestamp, currency, reason and reference. Represent paid and approved expenses as distinct states. Record financial corrections through reversals or adjustment entries with an audit trail. Approval does not itself mean cash left the drawer.
+## Authentication and authorisation
 
-Repayment recording, balance checks and ledger writes must occur in one database transaction. Unique idempotency keys and constraints prevent duplicate recording when a client retries a request. Enforce payment limits and the policy for overpayments explicitly.
+- User accounts are created through a local Flask CLI command; there is no
+  public self-registration endpoint.
+- Passwords are hashed using Werkzeug's password-hashing functions.
+- Signed sessions use HttpOnly and SameSite Strict cookies; Secure is enabled
+  when APP_ENV is production.
+- Authenticated state-changing requests require a CSRF token.
+- Credit sales and customer creation are restricted to admin/manager roles.
+  Repayments are available to admin/manager/cashier roles.
+- Role checks happen on the server, not in a future user interface.
 
-Expected cash = opening float + recorded cash inflows - recorded cash outflows. Card and mobile-money sales do not increase physical drawer cash. Settling an old credit account affects the drawer only if repayment was cash.
+## Storage and deployment
 
-## Security and storage
+SQLite is suitable for this initial single-instance local demonstration.
+Configure the database under the ignored instance directory. The database file,
+WAL/shared-memory files and backups must not be committed.
 
-Enforce owner/manager/cashier permissions server-side, protect cookie-authenticated writes against CSRF, hash login passwords with an appropriate supported password-hashing implementation, validate inputs and use parameterized queries. Do not publish customer details or production data in Git.
+A hosted multi-instance service should use durable managed storage and a
+database selected for its concurrency, backup and operational requirements.
+Do not rely on a serverless deployment's temporary filesystem for financial
+records. The current project has no production deployment configuration.
 
-SQLite is suitable for the initial single-instance installation with tested transaction behavior and backups. Managed PostgreSQL is a candidate for shared hosted operation. SQLite files require persistent storage and must not be treated as durable storage on a temporary serverless filesystem.
+## Planned extensions
 
-## First complete workflow
-
-Create customer -> authorize and record credit sale -> record partial repayment -> calculate statement -> surface due follow-up -> record payment method and update closing where applicable. Test retries, rejected inputs, rollback, unauthorized access and restoration of a backup.
+Cash closing, expenses, approvals, follow-up tasks, reports, correction/reversal
+entries, backup/restore and a browser interface remain future milestones.
+An operator must never approve an expense and silently cause it to be paid:
+approval and payment are separate state transitions.
